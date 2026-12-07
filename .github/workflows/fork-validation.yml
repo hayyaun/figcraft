@@ -1,0 +1,29 @@
+name: Fork integration validation
+
+# Fork-only validation wrapper. Keep this workflow out of the upstream application PR.
+"on":
+  push:
+    branches:
+      - ci/pr-2583-validation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-integration-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    if: github.repository == 'hayyaun/figcraft'
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
+    with:
+      os: '["ubuntu-24.04"]'
+      command: cargo xtask ci && cargo xtask parity
+      craft-fonts-ref: 37827adc41fd165f9a9234ac40f94dbad353aa69
+      require-craft-fonts: true
+      env: |
+        CARGO_BUILD_JOBS=2
+      packages: >-
+        libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+        libgtk-3-dev
