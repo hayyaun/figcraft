@@ -1515,9 +1515,19 @@ fn check_ancestor_compositing(blend: figcraft_color::BlendMode, opacity: f32, in
     use figcraft_color::BlendMode;
     let mut s = Session::new();
     let root = id(&ex(&mut s, "node.create", json!({"type":"frame","width":200,"height":100,"props":{"fill":"#FFFFFF"}})));
-    let group = id(&ex(&mut s, "node.create", json!({"type":"group","parent":root})));
-    let inner = id(&ex(&mut s, "node.create", json!({"type":"frame","parent":group,"width":200,"height":100,"props":{"fill":"#FFFFFF"}})));
-    let text = id(&ex(&mut s, "text.create", json!({"parent":inner,"text":"Ancestor composition","x":10,"y":10,"props":{"fill":"#000000"}})));
+    // Empty groups are removed at the command boundary: create their descendants atomically.
+    let tree = ex(
+        &mut s,
+        "node.create",
+        json!({"type":"group","parent":root,"children":[
+            {"type":"frame","width":200,"height":100,"props":{"fill":"#FFFFFF"},"children":[
+                {"type":"text","text":"Ancestor composition","x":10,"y":10,"props":{"fill":"#000000"}}
+            ]}
+        ]}),
+    );
+    let group = id(&tree);
+    let inner = id(&tree["children"][0]);
+    let text = id(&tree["children"][0]["children"][0]);
     let node = s.doc_mut().unwrap().get_mut(group).unwrap();
     node.fills.clear();
     node.blend = blend;
