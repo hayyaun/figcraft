@@ -91,7 +91,7 @@ fn tally(report: &Report, settings: &Settings) -> Value {
         "nodes": report.nodes,
         "findings": shown.len(),
     });
-    let unchecked = super::audit::composition_unchecked(report, settings);
+    let unchecked = super::audit::contrast_unchecked(report, settings);
     if !unchecked.is_empty() {
         summary["unchecked"] = json!(unchecked);
     }
