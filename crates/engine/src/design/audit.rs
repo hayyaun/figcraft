@@ -343,6 +343,18 @@ pub(crate) fn collect(
     }
 }
 
+/// Audit and repair summaries disclose the same incomplete contrast evidence.
+pub(super) fn contrast_unchecked(report: &Report, settings: &Settings) -> Vec<Value> {
+    if !settings.enabled("color.contrast") {
+        return Vec::new();
+    }
+    [("backdrop-cap", report.contrast_unchecked), ("text-blend", report.contrast_blended), ("ancestor-opacity", report.contrast_ancestor_opacity)]
+        .into_iter()
+        .filter(|(_, layers)| *layers > 0)
+        .map(|(reason, layers)| json!({"rule":"color.contrast", "reason":reason, "layers":layers}))
+        .collect()
+}
+
 /// Audit `roots` (pages, frames or layers), labelled `scope` in the report. Aggregate findings
 /// (too many type sizes…) point at `anchor`.
 pub(crate) fn run(
@@ -384,17 +396,14 @@ pub(crate) fn run(
             unchecked.push(json!({"rule": r.id, "reason": "truncated"}));
         }
     } else {
-        for (rule, reason, layers) in [
-            ("layout.text-overflow", "measure-cap", report.text_unmeasured),
-            ("layout.clipped", "measure-cap", report.frames_unmeasured),
-            ("color.contrast", "backdrop-cap", report.contrast_unchecked),
-            ("color.contrast", "text-blend", report.contrast_blended),
-            ("color.contrast", "ancestor-opacity", report.contrast_ancestor_opacity),
-        ] {
+        for (rule, reason, layers) in
+            [("layout.text-overflow", "measure-cap", report.text_unmeasured), ("layout.clipped", "measure-cap", report.frames_unmeasured)]
+        {
             if layers > 0 && settings.enabled(rule) {
                 unchecked.push(json!({"rule": rule, "reason": reason, "layers": layers}));
             }
         }
+        unchecked.extend(contrast_unchecked(&report, &settings));
     }
     // A gate that names a rule the file turned off, or that its preset leaves out, asks for a
     // check the run does not do: named here, so the gate can refuse instead of passing on

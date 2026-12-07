@@ -91,8 +91,9 @@ fn tally(report: &Report, settings: &Settings) -> Value {
         "nodes": report.nodes,
         "findings": shown.len(),
     });
-    if report.contrast_blended > 0 && settings.enabled("color.contrast") {
-        summary["unchecked"] = json!([{"rule":"color.contrast", "reason":"text-blend", "layers":report.contrast_blended}]);
+    let unchecked = super::audit::contrast_unchecked(report, settings);
+    if !unchecked.is_empty() {
+        summary["unchecked"] = json!(unchecked);
     }
     summary
 }
