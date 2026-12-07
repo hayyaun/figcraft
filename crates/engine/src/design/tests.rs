@@ -1488,3 +1488,90 @@ fn review_blended_text_repairs_preserve_the_original_paint() {
         }
     }
 }
+
+#[test]
+fn review_ancestor_compositing_is_unchecked_before_nearer_backdrops() {
+    use figcraft_color::BlendMode;
+    for (blend, opacity) in [
+        (BlendMode::Normal, 1.0),
+        (BlendMode::PassThrough, 1.0),
+        (BlendMode::Screen, 1.0),
+        (BlendMode::Multiply, 1.0),
+        (BlendMode::Difference, 1.0),
+        (BlendMode::Normal, 0.5),
+        (BlendMode::PassThrough, 0.5),
+    ] {
+        for inner_background in [false, true] {
+            for per_range_fill in [false, true] {
+                for requested_mode in [false, true] {
+                    check_ancestor_compositing(blend, opacity, inner_background, per_range_fill, requested_mode);
+                }
+            }
+        }
+    }
+}
+
+fn check_ancestor_compositing(blend: figcraft_color::BlendMode, opacity: f32, inner_background: bool, per_range_fill: bool, requested_mode: bool) {
+    use figcraft_color::BlendMode;
+    let mut s = Session::new();
+    let root = id(&ex(&mut s, "node.create", json!({"type":"frame","width":200,"height":100,"props":{"fill":"#FFFFFF"}})));
+    let group = id(&ex(&mut s, "node.create", json!({"type":"group","parent":root})));
+    let inner = id(&ex(&mut s, "node.create", json!({"type":"frame","parent":group,"width":200,"height":100,"props":{"fill":"#FFFFFF"}})));
+    let text = id(&ex(&mut s, "text.create", json!({"parent":inner,"text":"Ancestor composition","x":10,"y":10,"props":{"fill":"#000000"}})));
+    let node = s.doc_mut().unwrap().get_mut(group).unwrap();
+    node.fills.clear();
+    node.blend = blend;
+    node.opacity = opacity;
+    if !inner_background {
+        s.doc_mut().unwrap().get_mut(inner).unwrap().fills.clear();
+    }
+    if per_range_fill {
+        let node = s.doc_mut().unwrap().get_mut(text).unwrap();
+        let fills = node.fills.clone();
+        let NodeKind::Text(t) = &mut node.kind else { panic!("text fixture must be text") };
+        t.restyle(0, 3, |style| style.fills = Some(fills.clone()));
+        assert!(t.runs.iter().any(|run| run.style.fills.is_some()));
+    }
+    let mut args = json!({"ids":[text],"rules":["color.contrast"]});
+    if requested_mode {
+        ex(&mut s, "variable.createCollection", json!({"name":"Theme"}));
+        ex(&mut s, "variable.addMode", json!({"collection":"Theme","name":"Dark"}));
+        args["modes"] = json!({"Theme":"Dark"});
+    }
+    let reason =
+        if !matches!(blend, BlendMode::Normal | BlendMode::PassThrough) { Some("text-blend") } else { (opacity < 1.0).then_some("ancestor-opacity") };
+    let report = ex(&mut s, "design.audit", args.clone());
+    let unchecked = report["unchecked"].as_array().unwrap().iter().find(|v| v["rule"] == "color.contrast");
+    assert_eq!(
+        unchecked.and_then(|v| v["reason"].as_str()),
+        reason,
+        "{blend:?}, {opacity}, inner fill {inner_background}, range {per_range_fill}: {report}"
+    );
+    assert!(!has(&report, "color.contrast"), "do not invent contrast for ancestor compositing: {report}");
+    assert_eq!(s.execute("design.assert", &args).is_err(), reason.is_some());
+    args["allowSkipped"] = json!(true);
+    assert_eq!(s.execute("design.assert", &args).is_err(), reason.is_some(), "incomplete measurement cannot be waived");
+    let inspected = s.execute("inspect.contrast", &json!({"id":text,"at":0}));
+    assert_eq!(inspected.is_err(), reason.is_some(), "the inspector must share the ancestor guard");
+    if reason.is_none() {
+        return;
+    }
+    // White-on-white would invite a guessed repair if the ancestor check were omitted.
+    let white = s.doc().unwrap().node(root).unwrap().fills.clone();
+    let node = s.doc_mut().unwrap().get_mut(text).unwrap();
+    node.fills = white.clone();
+    if per_range_fill {
+        let NodeKind::Text(t) = &mut node.kind else { panic!("text fixture must be text") };
+        t.restyle(0, 3, |style| style.fills = Some(white.clone()));
+    }
+    let before = s.doc().unwrap().clone();
+    args.as_object_mut().unwrap().remove("allowSkipped");
+    for dry_run in [true, false] {
+        args["dryRun"] = json!(dry_run);
+        let result = ex(&mut s, "design.fix", args.clone());
+        for stage in ["before", "after"] {
+            assert!(result[stage]["unchecked"].as_array().unwrap().iter().any(|v| v["rule"] == "color.contrast" && v["reason"].as_str() == reason));
+        }
+        assert_eq!(s.doc().unwrap(), &before, "ancestor compositing must not cause a guessed repair");
+    }
+}

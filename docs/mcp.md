@@ -902,11 +902,18 @@ one undo step and returns the ids it made:
 - `board.reshape {id?, portion, x, y}` → `{id}`: moves one portion of a connector's path to that
   page point, as dragging a path handle in the app does: run `portion` of an elbow (a first or last
   run gains an extra run to stay on its end), or a curve's middle (`portion` 0). The sides its ends
-  leave by are kept from then on, and the shape travels with what it joins. Refused for a straight
-  connector, a portion it doesn't have and a path of more than 64 runs. `board.setStyle {style}`
+  leave by are kept from then on, and the shape travels with what it joins. On a straight connector
+  an even `portion` 2k is the middle of run k and adds a bend of its own there, and 2k+1 moves bend
+  k; its ends stay free to face the bends next to them, and the bends travel with what it joins and
+  stay when an end is re-attached. Refused for a portion it doesn't have, a point beyond 1e9 and a
+  path of more than 64 runs. `board.setStyle {style}`
   keeps the bend in another style: a curve bends through the point halfway along the elbow, an
   elbow runs through the curve's middle, and a straight line keeps it unused until the style bends
   again.
+- `board.removeBend {id?, bend?}` → `{id, bends}`: removes bend `bend` (0 is the first) of a
+  straight connector, or every bend without one, as a double-click on a bend does in the app; the
+  line runs straight there again, and `bends` is how many are left. Refused for a connector with no
+  bends of its own and a bend it doesn't have.
 - `board.stamp {x, y, stamp: thumbsUp|heart|plusOne|star|question|check}` → `{id}`: a round badge
   centred there, with your name on it for hover.
 - `board.ink {path | points, highlighter?, color?, select? (default true)}` → `{id}`: a marker (or
@@ -1990,7 +1997,9 @@ only: a host stops hosting it, a guest leaves it.
 - `collab.join {code}` or `collab.join {link}` (a join code of either kind: spaces, dashes and
   case don't matter, `O` reads as `0` and `I` or `L` as `1`; or a link in any form: an app's
   invite, a `figcraft-server` share link, or the `ws(s)://…?file=…&token=…` URL; either parameter
-  takes either) returns at once with the new session (`session`, `status:
+  takes either; either may end with `&node=<layer id>`, which the server never sees: once the file
+  is ready it opens on that layer's page with the layer selected and zoomed to, or on that page
+  for a page's id, and an id that isn't there opens the file as usual) returns at once with the new session (`session`, `status:
   "connecting"`) and touches no other document's session. Its file opens as a new document, which
   becomes the active one: poll
   `collab.peers` until `status` is `"live"`. Until then the join shows on the document it was
@@ -2543,8 +2552,10 @@ characters still inherit. Each mutating command is one undo step (an interaction
 
 `design.audit` reports text layers with a blend mode other than Normal or PassThrough as
 `unchecked` for `color.contrast`, with reason `text-blend`, including layers with per-range
-fill overrides. As with the contrast inspector, the simple solid-colour measurement cannot
-certify their composited appearance.
+fill overrides. This includes blending on any ancestor container, even when an inner frame
+or sibling supplies an opaque backdrop. Faded ancestors are likewise reported as unchecked
+with reason `ancestor-opacity`; the text layer's own opacity remains supported. As with the
+contrast inspector, the simple solid-colour measurement cannot certify these ancestor composites.
 `design.assert` rejects that incomplete evidence even with `allowSkipped: true`;
 `design.fix` leaves those paints unchanged and reports the incomplete measurement in its
 before/after summaries. Normal and PassThrough text retain their
