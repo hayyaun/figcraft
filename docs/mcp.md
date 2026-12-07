@@ -2552,8 +2552,10 @@ characters still inherit. Each mutating command is one undo step (an interaction
 
 `design.audit` reports text layers with a blend mode other than Normal or PassThrough as
 `unchecked` for `color.contrast`, with reason `text-blend`, including layers with per-range
-fill overrides. As with the contrast inspector, the simple solid-colour measurement cannot
-certify their composited appearance.
+fill overrides. This includes blending on any ancestor container, even when an inner frame
+or sibling supplies an opaque backdrop. Faded ancestors are likewise reported as unchecked
+with reason `ancestor-opacity`; the text layer's own opacity remains supported. As with the
+contrast inspector, the simple solid-colour measurement cannot certify these ancestor composites.
 `design.assert` rejects that incomplete evidence even with `allowSkipped: true`;
 `design.fix` leaves those paints unchanged and reports the incomplete measurement in its
 before/after summaries. Normal and PassThrough text retain their

@@ -198,8 +198,10 @@ pub(crate) struct Report {
     pub(crate) frames_unmeasured: usize,
     /// Text layers whose background sampling reached its work cap.
     pub(crate) contrast_unchecked: usize,
-    /// Text layers whose blend mode is outside the solid-colour measurement model.
+    /// Text layers whose own or ancestor blend is outside the solid-colour measurement model.
     pub(crate) contrast_blended: usize,
+    /// Text inside a faded ancestor cannot be measured from its local backdrop alone.
+    pub(crate) contrast_ancestor_opacity: usize,
 }
 
 /// A colour token's default-mode value, for the hardcoded-value check.
@@ -288,6 +290,7 @@ struct Ctx<'a> {
     frames_unmeasured: usize,
     contrast_unchecked: usize,
     contrast_blended: usize,
+    contrast_ancestor_opacity: usize,
 }
 
 /// Walk `roots` and collect every finding. `design.audit` reports them; `design.fix` acts on the
@@ -321,6 +324,7 @@ pub(crate) fn collect(
         frames_unmeasured: 0,
         contrast_unchecked: 0,
         contrast_blended: 0,
+        contrast_ancestor_opacity: 0,
     };
     for root in roots {
         ctx.walk(*root);
@@ -335,6 +339,7 @@ pub(crate) fn collect(
         frames_unmeasured: ctx.frames_unmeasured,
         contrast_unchecked: ctx.contrast_unchecked,
         contrast_blended: ctx.contrast_blended,
+        contrast_ancestor_opacity: ctx.contrast_ancestor_opacity,
     }
 }
 
@@ -384,6 +389,7 @@ pub(crate) fn run(
             ("layout.clipped", "measure-cap", report.frames_unmeasured),
             ("color.contrast", "backdrop-cap", report.contrast_unchecked),
             ("color.contrast", "text-blend", report.contrast_blended),
+            ("color.contrast", "ancestor-opacity", report.contrast_ancestor_opacity),
         ] {
             if layers > 0 && settings.enabled(rule) {
                 unchecked.push(json!({"rule": rule, "reason": reason, "layers": layers}));
@@ -875,10 +881,14 @@ impl Ctx<'_> {
 
     /// WCAG contrast for single-colour text, in the run's variable modes when any were given.
     fn check_contrast(&mut self, n: &Node, t: &TextData, path: &str, size: f64, weight: u16, mixed_fills: bool) {
-        // Match inspect.contrast: layer blending is outside the solid-colour model. Report
-        // incomplete evidence so an assertion cannot certify it or a fix recolour it by guess.
-        if !matches!(n.blend, BlendMode::Normal | BlendMode::PassThrough) {
-            self.contrast_blended += 1;
+        // Check the whole composition chain before mixed fills or a nearby backdrop can return.
+        if let Some(context) = contrast_context(self.doc, n) {
+            match context {
+                Behind::Blended => self.contrast_blended += 1,
+                Behind::FadedAncestor => self.contrast_ancestor_opacity += 1,
+                Behind::Capped => self.contrast_unchecked += 1,
+                _ => {}
+            }
             return;
         }
         if mixed_fills {
@@ -1285,6 +1295,26 @@ enum Behind {
     Unknown,
     /// Sampling stopped at a work limit, so a gate must refuse incomplete evidence.
     Capped,
+    /// The layer or an ancestor uses unsupported blend compositing.
+    Blended,
+    /// An ancestor fades the layer and its local backdrop together.
+    FadedAncestor,
+}
+
+/// A local backdrop cannot describe compositing applied outside it. Check every ancestor before
+/// sampling, even when an inner frame or sibling supplies an opaque colour.
+fn contrast_context(doc: &Document, n: &Node) -> Option<Behind> {
+    let ancestors = doc.ancestors(n.id);
+    if ancestors.len() >= 256 {
+        return Some(Behind::Capped);
+    }
+    if std::iter::once(n)
+        .chain(ancestors.iter().filter_map(|id| doc.node(*id)))
+        .any(|node| !matches!(node.blend, BlendMode::Normal | BlendMode::PassThrough))
+    {
+        return Some(Behind::Blended);
+    }
+    ancestors.iter().filter_map(|id| doc.node(*id)).any(|node| node.opacity < 1.0).then_some(Behind::FadedAncestor)
 }
 
 /// The first opaque solid behind a layer. At each ancestor level, look at the siblings painted
@@ -1309,6 +1339,9 @@ fn backdrop_sample(
     overrides: Option<&BTreeMap<CollectionId, ModeId>>,
     indices: &mut BTreeMap<NodeId, BackdropChildren>,
 ) -> Option<Behind> {
+    if let Some(context) = contrast_context(doc, n) {
+        return Some(context);
+    }
     let target = doc.world_bounds(n.id)?;
     let mut current = n.id;
     for _ in 0..256 {
