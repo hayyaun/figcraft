@@ -1575,10 +1575,8 @@ fn check_ancestor_compositing(blend: figcraft_color::BlendMode, opacity: f32, in
         t.restyle(0, 3, |style| style.fills = Some(white.clone()));
     }
     let before = s.doc().unwrap().clone();
-    args.as_object_mut().unwrap().remove("allowSkipped");
     for dry_run in [true, false] {
-        args["dryRun"] = json!(dry_run);
-        let result = ex(&mut s, "design.fix", args.clone());
+        let result = ex(&mut s, "design.fix", json!({"ids":[text],"rules":["color.contrast"],"dryRun":dry_run}));
         for stage in ["before", "after"] {
             assert!(result[stage]["unchecked"].as_array().unwrap().iter().any(|v| v["rule"] == "color.contrast" && v["reason"].as_str() == reason));
         }
